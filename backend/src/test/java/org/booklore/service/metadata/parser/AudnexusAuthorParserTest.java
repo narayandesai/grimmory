@@ -33,6 +33,14 @@ class AudnexusAuthorParserTest {
         parser = new AudnexusAuthorParser(httpClient, objectMapper);
     }
 
+    @SuppressWarnings("unchecked")
+    private void stubDetail(String asin, String name) throws Exception {
+        HttpResponse<String> detailResponse = mock(HttpResponse.class);
+        lenient().when(detailResponse.statusCode()).thenReturn(200);
+        lenient().when(detailResponse.body()).thenReturn("{\"asin\": \"" + asin + "\", \"name\": \"" + name + "\"}");
+        lenient().doReturn(detailResponse).when(httpClient).send(argThat(req -> req.uri().toString().contains("/authors/" + asin)), any());
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void searchAuthors_returnsResultsOnSuccess() throws Exception {
@@ -115,6 +123,35 @@ class AudnexusAuthorParserTest {
         assertThat(uri).contains("api.audnex.us/authors");
         assertThat(uri).contains("name=Stephen%20King");
         assertThat(uri).contains("region=uk");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void searchAuthors_ordersResultsByNameSimilarityToQuery() throws Exception {
+        // Audnexus returns matches in an arbitrary, unranked order (see the real "Hayao
+        // Miyazaki" / "J. Bradford Delong" responses). Grimmory must re-rank by closeness to
+        // the query so the best match isn't buried behind noise the manual-search UI shows.
+        String searchJson = """
+                [
+                  {"asin": "B3", "name": "Zzz Unrelated Author"},
+                  {"asin": "B2", "name": "Steve Kingsley"},
+                  {"asin": "B1", "name": "Stephen King"}
+                ]
+                """;
+
+        HttpResponse<String> searchResponse = mock(HttpResponse.class);
+        when(searchResponse.statusCode()).thenReturn(200);
+        when(searchResponse.body()).thenReturn(searchJson);
+        doReturn(searchResponse).when(httpClient).send(argThat(req -> req.uri().toString().contains("/authors?")), any());
+
+        stubDetail("B3", "Zzz Unrelated Author");
+        stubDetail("B2", "Steve Kingsley");
+        stubDetail("B1", "Stephen King");
+
+        List<AuthorSearchResult> results = parser.searchAuthors("Stephen King", "us");
+
+        assertThat(results).extracting(AuthorSearchResult::getAsin)
+                .containsExactly("B1", "B2", "B3");
     }
 
     @Test

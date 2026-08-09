@@ -1,6 +1,7 @@
 package org.booklore.service.metadata.parser;
 
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.text.similarity.LevenshteinDistance;
 import org.booklore.model.dto.AuthorSearchResult;
 import org.booklore.model.dto.response.audnexus.AudnexusAuthorResponse;
 import org.booklore.model.enums.AuthorMetadataSource;
@@ -57,9 +58,16 @@ public class AudnexusAuthorParser implements AuthorParser {
                 for (AudnexusAuthorResponse author : authors) {
                     uniqueByAsin.putIfAbsent(author.getAsin(), author);
                 }
+
+                // Audnexus does not rank its search results by relevance, so re-rank by
+                // closeness to the query before truncating to the display limit.
+                List<AudnexusAuthorResponse> ranked = uniqueByAsin.values().stream()
+                        .sorted(Comparator.comparingInt(author -> nameDistance(name, author.getName())))
+                        .toList();
+
                 List<AuthorSearchResult> results = new ArrayList<>();
                 int limit = 10;
-                for (AudnexusAuthorResponse author : uniqueByAsin.values()) {
+                for (AudnexusAuthorResponse author : ranked) {
                     if (results.size() >= limit) break;
                     AuthorSearchResult enriched = getAuthorByAsin(author.getAsin(), region);
                     results.add(enriched != null ? enriched : toSearchResult(author));
@@ -124,6 +132,11 @@ public class AudnexusAuthorParser implements AuthorParser {
     private boolean namesMatch(String queryName, String candidateName) {
         if (queryName == null || candidateName == null) return false;
         return normalizeName(queryName).equals(normalizeName(candidateName));
+    }
+
+    private int nameDistance(String queryName, String candidateName) {
+        if (queryName == null || candidateName == null) return Integer.MAX_VALUE;
+        return LevenshteinDistance.getDefaultInstance().apply(normalizeName(queryName), normalizeName(candidateName));
     }
 
     private String normalizeName(String name) {
